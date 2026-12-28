@@ -137,6 +137,12 @@ const MIGRATIONS: string[] = [
   // v8: lead score (see score.ts).
   `ALTER TABLE places ADD COLUMN lead_score INTEGER;
    ALTER TABLE places ADD COLUMN size_band TEXT;`,
+  // v9: site profile from the site crawl (see emails/listing.ts).
+  `ALTER TABLE places ADD COLUMN logo_url TEXT;
+   ALTER TABLE places ADD COLUMN logo_source TEXT;
+   ALTER TABLE places ADD COLUMN listed_items INTEGER;
+   ALTER TABLE places ADD COLUMN listed_items_source TEXT;
+   ALTER TABLE places ADD COLUMN listed_items_url TEXT;`,
 ];
 
 export function openDb(path = config.dbPath): DB {

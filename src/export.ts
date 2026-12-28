@@ -36,10 +36,10 @@ const csv = (rows: unknown[][]) => rows.map((r) => r.map(csvCell).join(',')).joi
 export const LEAD_COLUMNS = [
   'lead_score', 'segment', 'name', 'phone', 'best_email', 'website', 'street', 'city', 'state', 'zip',
   'owner_name', 'location_count', 'group_states', 'rating', 'review_count', 'reviews_12m', 'last_review_at',
-  'booking_type', 'booking_vendor', 'site_builder', 'scope', 'google_url',
+  'booking_type', 'booking_vendor', 'site_builder', 'listed_items', 'logo_url', 'scope', 'google_url',
   'size_band', 'chain_brand', 'reviews_90d', 'owner_replies_pct', 'claimed', 'hours_text', 'primary_category',
   'categories', 'email_count', 'group_id', 'lat', 'lng', 'address_full', 'cid', 'place_id', 'first_seen',
-  'last_seen', 'source_queries',
+  'last_seen', 'source_queries', 'listed_items_source', 'listed_items_url', 'logo_source',
 ] as const;
 
 export function runExport(db: DB, opts: ExportOptions = {}) {
