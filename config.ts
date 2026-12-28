@@ -121,7 +121,7 @@ export const config = {
 
   site: {
     /** Bumping this re-crawls every domain on the next `site` run. */
-    version: 1,
+    version: 2, // v2: logo and listed-item count
     /** Re-render up to this many pages per site in Chromium when booking looks likely. */
     maxRendersPerSite: 2,
     /** Cleaned page text kept per site for the later profile stage. */

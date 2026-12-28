@@ -15,6 +15,7 @@ import { runEnrich } from '../enrich.ts';
 import { domainOf, normalizeWebsite } from '../normalize.ts';
 import { Progress, formatDuration } from '../progress.ts';
 import { type ExternalHost, type FoundEmail, type PageExtract, extractFromHtml, scoreEmail } from './extract.ts';
+import { type FoundListing, type FoundLogo, betterListing, betterLogo, countItemLinks } from './listing.ts';
 import { labelVendors } from './vendors.ts';
 
 const CANDIDATE_PATHS = ['/contact', '/contact-us', '/about'];
@@ -70,6 +71,27 @@ async function renderHtml(browser: Browser, url: string): Promise<Fetched | null
   }
 }
 
+/** Shopify stores expose their whole catalog at /products.json; count it (up to 1,000). */
+async function shopifyProductCount(origin: string): Promise<number | null> {
+  let total = 0;
+  for (let page = 1; page <= 4; page++) {
+    try {
+      const res = await fetch(`${origin}/products.json?limit=250&page=${page}`, {
+        signal: AbortSignal.timeout(config.emails.timeoutMs),
+        headers: { 'user-agent': config.emails.userAgent, accept: 'application/json' },
+      });
+      if (!res.ok) return total || null;
+      const body = (await res.json()) as { products?: unknown[] };
+      if (!Array.isArray(body.products)) return total || null;
+      total += body.products.length;
+      if (body.products.length < 250) break;
+    } catch {
+      return total || null;
+    }
+  }
+  return total || null;
+}
+
 export interface SiteResult {
   emails: (FoundEmail & { url: string; confidence: number })[];
   pagesFetched: number;
@@ -81,6 +103,9 @@ export interface SiteResult {
   trailerMentions: number;
   uhaulDealer: boolean;
   pages: { url: string; text: string }[];
+  logo: FoundLogo | null;
+  /** Best item count across the crawled pages, with the page it came from. */
+  listing: (FoundListing & { url: string }) | null;
 }
 
 /**
@@ -103,6 +128,9 @@ export async function crawlSite(website: string, domain: string, getBrowser?: ()
   let trailerMentions = 0;
   let uhaulDealer = false;
   let bookingLinksQueued = 0;
+  let logo: FoundLogo | null = null;
+  let listing: (FoundListing & { url: string }) | null = null;
+  const items = new Set<string>();
   const canRender = !!getBrowser && config.emails.browserFallback;
 
   const absorb = (ex: PageExtract, f: Fetched) => {
@@ -141,6 +169,9 @@ export async function crawlSite(website: string, domain: string, getBrowser?: ()
     bookingCta ||= ex.bookingCta;
     trailerMentions += ex.trailerMentions;
     uhaulDealer ||= ex.uhaulDealer;
+    logo = betterLogo(logo, ex.logo);
+    ex.itemLinks.forEach((l) => items.add(l));
+    if (ex.listing) listing = betterListing(listing, { ...ex.listing, url: page.finalUrl });
     if (ex.cleanText) pages.push({ url: page.finalUrl, text: ex.cleanText });
     for (const e of ex.emails) if (!found.has(e.email)) found.set(e.email, { ...e, url: page.finalUrl });
     // Contact pages first, then up to 2 booking/inventory pages, ahead of the guessed paths.
@@ -163,7 +194,13 @@ export async function crawlSite(website: string, domain: string, getBrowser?: ()
   const emails = [...found.values()]
     .map((e) => ({ ...e, confidence: scoreEmail(e.email, e.source, domain) }))
     .sort((a, b) => b.confidence - a.confidence);
+  const byLinks = countItemLinks(items);
+  if (byLinks) listing = betterListing(listing, { ...byLinks, url: origin + '/' });
   for (const m of markers) hosts.set(`${m}|marker`, { host: m, kind: 'marker', url: '' });
+  if (pagesFetched > 0 && [...hosts.values()].some((h) => /(^|\.)(shopify|myshopify)\.com$/.test(h.host))) {
+    const n = await shopifyProductCount(origin);
+    if (n) listing = { count: n, source: 'shopify' as const, url: `${origin}/products.json` };
+  }
   return {
     emails,
     pagesFetched,
@@ -175,6 +212,8 @@ export async function crawlSite(website: string, domain: string, getBrowser?: ()
     trailerMentions,
     uhaulDealer,
     pages: keptPages,
+    logo,
+    listing,
   };
 }
 
@@ -233,6 +272,9 @@ export async function runSite(db: DB, opts: SiteOptions = {}) {
   const clearPages = db.prepare(`DELETE FROM site_pages WHERE domain = ?`);
   const insertPage = db.prepare(`INSERT OR REPLACE INTO site_pages (domain, url, text, fetched_at) VALUES (?, ?, ?, ?)`);
   const setSignals = db.prepare(`UPDATE places SET site_trailer_mentions = ?, uhaul_dealer = ? WHERE domain = ?`);
+  const setSiteProfile = db.prepare(
+    `UPDATE places SET logo_url = ?, logo_source = ?, listed_items = ?, listed_items_source = ?, listed_items_url = ? WHERE domain = ?`,
+  );
   const crawlRow = (domain: string, status: string, note: string | null, r?: SiteResult) => ({
     domain,
     status,
@@ -283,6 +325,7 @@ export async function runSite(db: DB, opts: SiteOptions = {}) {
             for (const e of r.emails) for (const { cid } of cids) insertEmail.run(cid, e.email, e.url, e.confidence, now);
             // Unreachable sites give no scope evidence either way: leave mentions NULL.
             setSignals.run(ok ? r.trailerMentions : null, r.uhaulDealer ? 1 : 0, domain);
+            setSiteProfile.run(r.logo?.url ?? null, r.logo?.source ?? null, r.listing?.count ?? null, r.listing?.source ?? null, r.listing?.url ?? null, domain);
           }
           clearHosts.run(domain);
           for (const h of r.hosts) insertHost.run(domain, h.host, h.kind, h.url);

@@ -1,6 +1,7 @@
 /** Pure extraction of emails and site signals (hosts, markers, booking CTAs, text) from HTML; crawl.ts fetches. */
 import * as cheerio from 'cheerio';
 import { config } from '../../config.ts';
+import { type FoundListing, type FoundLogo, betterListing, extractLogo, itemLinks, listingFromCards, listingFromJsonLd, listingFromText } from './listing.ts';
 
 export type EmailSource = 'mailto' | 'jsonld' | 'cfemail' | 'text';
 export interface FoundEmail {
@@ -101,6 +102,12 @@ export interface PageExtract {
   uhaulDealer: boolean;
   /** Visible text without scripts, nav, header and footer, for the later profile stage. */
   cleanText: string;
+  /** The business's logo, if one could be identified. */
+  logo: FoundLogo | null;
+  /** How many items (trailers, equipment, products) this page lists, if it looks like a listing page. */
+  listing: FoundListing | null;
+  /** Same-site links that look like individual item pages (unioned across pages by the crawl). */
+  itemLinks: string[];
 }
 
 const BOOKING_CTA = /\b(book (now|online|a trailer|your trailer)|reserve (now|online|a trailer|today)|rent (now|online)|check availability|online booking|make a reservation)\b/i;
@@ -133,6 +140,10 @@ export function extractFromHtml(html: string, pageUrl: string): PageExtract {
   $('a[href]').each((_, el) => addHost($(el).attr('href'), 'link'));
   $('form[action]').each((_, el) => addHost($(el).attr('action'), 'form_action'));
   $('link[rel~="stylesheet" i][href]').each((_, el) => addHost($(el).attr('href'), 'stylesheet'));
+
+  const logo = extractLogo($, base);
+  const items = itemLinks($, base);
+  let listing = betterListing(listingFromJsonLd($), listingFromCards($));
 
   const markers = config.htmlMarkers.filter((m) => m.pattern.test(html)).map((m) => m.id);
   const ctaText = $('a, button, input[type="submit"], input[type="button"]')
@@ -192,6 +203,7 @@ export function extractFromHtml(html: string, pageUrl: string): PageExtract {
     .before(' ')
     .after(' ');
   const text = $('body').text().replace(/\s+/g, ' ');
+  listing = betterListing(listingFromText(text), listing);
   const trailerMentions = [...text.matchAll(config.siteTrailerRentalPattern)].length;
   const uhaulDealer = UHAUL_TEXT.test(text) || [...hosts.values()].some((h) => /(^|\.)uhaul\.com$/.test(h.host) && h.kind !== 'stylesheet');
   $('nav, header, footer, [role="navigation"], [role="banner"], [role="contentinfo"], form, iframe').remove();
@@ -223,6 +235,9 @@ export function extractFromHtml(html: string, pageUrl: string): PageExtract {
     trailerMentions,
     uhaulDealer,
     cleanText,
+    logo,
+    listing,
+    itemLinks: items,
   };
 }
 
